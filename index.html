@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#172554">
+<title>ShakeID Research</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;color:#172033;background:#f3f6fb}
+*{box-sizing:border-box}
+body{margin:0;padding:20px 14px 40px}
+main{max-width:620px;margin:auto}
+header{background:#172554;color:white;padding:22px;border-radius:20px}
+h1{font-size:25px;margin:0 0 7px}
+header p{margin:0;color:#dbeafe;font-size:14px;line-height:1.6}
+.card{background:white;border:1px solid #dce3ee;border-radius:16px;padding:17px;margin-top:14px}
+label{display:block;font-weight:650;margin:12px 0 6px}
+input,select,button{font:inherit;width:100%;padding:13px;border-radius:11px;border:1px solid #cbd5e1;background:white}
+button{font-weight:700;border:0;background:#1d4ed8;color:white;margin-top:10px}
+button.secondary{background:#e2e8f0;color:#172033}
+button:disabled{opacity:.45}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{background:#f1f5f9;border-radius:12px;padding:12px}
+.metric small{color:#64748b;display:block}
+.metric strong{font-size:18px;overflow-wrap:anywhere}
+.status{font-weight:700;margin:8px 0}
+.note{font-size:13px;line-height:1.65;color:#475569}
+#log{max-height:180px;overflow:auto;font-size:13px;line-height:1.7}
+.good{color:#166534}.warn{color:#92400e}
+footer{font-size:12px;color:#64748b;text-align:center;margin:18px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>ShakeID Research</h1>
+<p>スマホの動きを記録する研究用プロトタイプ<br>加速度・回転のデータをCSVで保存します。</p>
+</header>
+
+<section class="card">
+<h2>測定の準備</h2>
+<label for="pid">参加者ID（研究用の番号）</label>
+<input id="pid" maxlength="20" placeholder="例：P001" autocomplete="off">
+<label for="mode">測定モード</label>
+<select id="mode">
+<option value="hand">手持ち（スマホを手に持つ）</option>
+<option value="walking">歩行（安全な場所で普段どおり歩く）</option>
+</select>
+<p class="note">名前・住所などは入力しないでください。参加者本人の同意を得て測定してください。歩行中は画面を操作せず、安全を優先してください。</p>
+<button id="permission">センサー利用を確認</button>
+<div id="permissionStatus" class="status">センサー確認前</div>
+</section>
+
+<section class="card">
+<h2>測定</h2>
+<div class="grid">
+<div class="metric"><small>記録時間</small><strong id="elapsed">0.0 秒</strong></div>
+<div class="metric"><small>記録行数</small><strong id="count">0</strong></div>
+</div>
+<div class="grid" style="margin-top:10px">
+<div class="metric"><small>加速度 X / Y / Z</small><strong id="accel" style="font-size:14px">—</strong></div>
+<div class="metric"><small>回転 α / β / γ</small><strong id="gyro" style="font-size:14px">—</strong></div>
+</div>
+<button id="start" disabled>測定開始</button>
+<button id="stop" class="secondary" disabled>測定終了</button>
+<button id="download" class="secondary" disabled>CSVを保存</button>
+<p id="measureStatus" class="status">待機中</p>
+</section>
+
+<section class="card">
+<h2>測定履歴（このページを開いている間）</h2>
+<div id="log">まだ測定データはありません。</div>
+</section>
+
+<section class="card">
+<h2>研究上の注意</h2>
+<p class="note">この試作版はセンサーデータを収集するだけで、個人を自動判定する機能はありません。測定結果はスマホや持ち方、歩く速さ、環境によって変わります。データはサーバーに送信せず、このページ内で保持し、CSVとして利用者が保存します。ページを閉じると未保存データは失われます。</p>
+</section>
+<footer>ShakeID Research · Prototype 0.2 · データは端末内で処理</footer>
+</main>
+<script>
+(() => {
+ const $ = id => document.getElementById(id);
+ let permitted=false, recording=false, rows=[], startedAt=0, lastUi=0;
+ let latest={ax:"",ay:"",az:"",alpha:"",beta:"",gamma:""};
+ const num = v => (typeof v==="number" && Number.isFinite(v)) ? v.toFixed(5) : "";
+ const setStatus = (text, cls="") => { $("permissionStatus").textContent=text; $("permissionStatus").className="status "+cls; };
+
+ async function requestPermission(){
+   if (!("DeviceMotionEvent" in window)) {
+     setStatus("このブラウザではモーションセンサーを利用できません。","warn"); return;
+   }
+   try {
+     if (typeof DeviceMotionEvent.requestPermission === "function") {
+       const result = await DeviceMotionEvent.requestPermission();
+       if (result !== "granted") { setStatus("センサー利用が許可されませんでした。","warn"); return; }
+     }
+     permitted=true;
+     setStatus("センサーAPIを利用できます。測定開始を押してください。","good");
+     $("start").disabled=false;
+   } catch(e) {
+     setStatus("センサーを利用できません: "+e.message,"warn");
+   }
+ }
+ function onMotion(e){
+   if(!recording) return;
+   const a=e.accelerationIncludingGravity || e.acceleration;
+   const r=e.rotationRate;
+   if(a){latest.ax=num(a.x);latest.ay=num(a.y);latest.az=num(a.z);}
+   if(r){latest.alpha=num(r.alpha);latest.beta=num(r.beta);latest.gamma=num(r.gamma);}
+   const elapsed=performance.now()-startedAt;
+   rows.push([new Date().toISOString(),Math.round(elapsed),$("pid").value.trim(),$("mode").value,
+     latest.ax,latest.ay,latest.az,latest.alpha,latest.beta,latest.gamma]);
+   $("count").textContent=String(rows.length);
+   const now=Date.now();
+   if(now-lastUi>150){
+     $("elapsed").textContent=(elapsed/1000).toFixed(1)+" 秒";
+     $("accel").textContent=[latest.ax,latest.ay,latest.az].join(" / ") || "—";
+     $("gyro").textContent=[latest.alpha,latest.beta,latest.gamma].join(" / ") || "—";
+     lastUi=now;
+   }
+ }
+ function start(){
+   const id=$("pid").value.trim();
+   if(!/^[A-Za-z0-9_-]{1,20}$/.test(id)){ $("pid").focus(); $("measureStatus").textContent="参加者IDは英数字・_・-で1〜20文字にしてください。"; return; }
+   if(!permitted)return;
+   rows=[]; startedAt=performance.now(); recording=true;
+   window.addEventListener("devicemotion",onMotion);
+   $("pid").disabled=true; $("mode").disabled=true;
+   $("start").disabled=true; $("stop").disabled=false; $("download").disabled=true;
+   $("count").textContent="0"; $("elapsed").textContent="0.0 秒";
+   $("measureStatus").textContent="測定中です。終了したら「測定終了」を押してください。";
+ }
+ function stop(){
+   if(!recording)return;
+   recording=false; window.removeEventListener("devicemotion",onMotion);
+   $("pid").disabled=false; $("mode").disabled=false;
+   $("start").disabled=!permitted; $("stop").disabled=true; $("download").disabled=rows.length===0;
+   $("measureStatus").textContent=`測定終了：${rows.length}行を取得しました。`;
+   $("log").textContent=`${new Date().toLocaleString("ja-JP")} / ID ${$("pid").value} / ${$("mode").value} / ${rows.length}行`;
+ }
+ function download(){
+   if(!rows.length)return;
+   const header=["timestamp_iso","elapsed_ms","participant_id","mode","accel_x","accel_y","accel_z","rotation_alpha","rotation_beta","rotation_gamma"];
+   const csv=[header,...rows].map(row=>row.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
+   const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
+   const url=URL.createObjectURL(blob);
+   const a=document.createElement("a");
+   a.href=url; a.download=`ShakeID_${$("pid").value}_${$("mode").value}_${new Date().toISOString().replaceAll(":","-")}.csv`;
+   document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+   $("measureStatus").textContent="CSVを保存しました。";
+ }
+ $("permission").addEventListener("click",requestPermission);
+ $("start").addEventListener("click",start);
+ $("stop").addEventListener("click",stop);
+ $("download").addEventListener("click",download);
+ window.addEventListener("pagehide",()=>{if(recording)stop();});
+})();
+</script>
+</body>
+</html>
